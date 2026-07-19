@@ -6,6 +6,9 @@
 #define SLIC3R_APP_NAME "Snapmaker Orca"
 #define SLIC3R_APP_KEY "Snapmaker_Orca"
 #define SLIC3R_VERSION "01.10.01.50"
+// WaveOverhangs feature port (dennisklappe/OrcaSlicer-WaveOverhangs v0.4.0).
+// Only used in the optional wave-overhang G-code debug header.
+#define WAVE_OVERHANGS_VERSION "0.4.0"
 #define Snapmaker_VERSION "2.3.5"
 #define MIN_FIRM_VER "1.5.0"
 #ifndef GIT_COMMIT_HASH

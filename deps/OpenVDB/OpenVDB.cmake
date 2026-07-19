@@ -16,7 +16,10 @@ Snapmaker_Orca_add_cmake_project(OpenVDB
     URL_HASH SHA256=f353e7b99bd0cbfc27ac9082de51acf32a8bc0b3e21ff9661ecca6f205ec1d81
     DEPENDS dep_TBB dep_Blosc dep_OpenEXR dep_Boost
     CMAKE_ARGS
-        -DCMAKE_POSITION_INDEPENDENT_CODE=ON 
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+        # Clang 20+ turns -Wmissing-template-arg-list-after-template-kw into a hard
+        # error; bundled OpenVDB 8.2 (NodeManager.h) still uses the old spelling.
+        -DCMAKE_CXX_FLAGS=-Wno-missing-template-arg-list-after-template-kw
         -DOPENVDB_BUILD_PYTHON_MODULE=OFF
         -DUSE_BLOSC=ON
         -DOPENVDB_CORE_SHARED=${_build_shared} 

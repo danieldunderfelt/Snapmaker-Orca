@@ -36,7 +36,9 @@ public:
 
     int GetLastError() const { return m_error; }
 
-    static constexpr wxMediaState MEDIASTATE_BUFFERING = (wxMediaState) 6;
+    // Clang 20+ rejects constexpr here: (wxMediaState)6 is outside the enum's
+    // range, so the cast is not a constant expression. inline const works at runtime.
+    static inline const wxMediaState MEDIASTATE_BUFFERING = (wxMediaState) 6;
 
 protected:
     void DoSetSize(int x, int y, int width, int height, int sizeFlags) override;
