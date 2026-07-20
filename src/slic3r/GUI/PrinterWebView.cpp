@@ -30,6 +30,7 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
 
     wxString url      = wxString::FromUTF8(LOCALHOST_URL + std::to_string(wxGetApp().get_page_http_port()) + "/web/flutter_web/index.html?path=2");
     auto     real_url = wxGetApp().get_international_url(url);
+    m_last_url        = real_url;
       // Create the webview
     m_browser = WebView::CreateWebView(this, real_url);
     if (m_browser == nullptr) {
@@ -40,6 +41,12 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     m_browser->Bind(wxEVT_WEBVIEW_ERROR, &PrinterWebView::OnError, this);
     m_browser->Bind(wxEVT_WEBVIEW_LOADED, &PrinterWebView::OnLoaded, this);
     m_browser->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, &PrinterWebView::OnScriptMessage, this, m_browser->GetId());
+
+    // CreateWebView() already started loading m_last_url; watch it and retry
+    // automatically until the page actually loads (see OnLoadRetryTimer).
+    m_load_retry_timer.Bind(wxEVT_TIMER, &PrinterWebView::OnLoadRetryTimer, this);
+    m_load_in_flight = true;
+    m_load_retry_timer.Start(RETRY_INTERVAL_MS);
 
     SetSizer(topsizer);
 
@@ -58,6 +65,7 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
 PrinterWebView::~PrinterWebView()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Start";
+    m_load_retry_timer.Stop();
     SetEvtHandlerEnabled(false);
     SSWCP::on_webview_delete(m_browser);
 
@@ -73,6 +81,13 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
         return;
     m_apikey = apikey;
     m_apikey_sent = false;
+    m_last_url = url;
+    m_retry_count = 0;
+    m_load_succeeded = false;
+    m_load_in_flight = true;
+    m_in_flight_ticks = 0;
+    if (!m_load_retry_timer.IsRunning())
+        m_load_retry_timer.Start(RETRY_INTERVAL_MS);
     
     if (url.find("path=2") != std::string::npos) {
         wxGetApp().fltviews().add_printer_view(this, url, apikey);
@@ -89,6 +104,19 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
 void PrinterWebView::reload()
 {
     m_browser->Reload();
+}
+
+void PrinterWebView::reload_if_failed()
+{
+    if (m_load_succeeded || m_browser == nullptr || m_last_url.empty())
+        return;
+    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": device page was not loaded, reloading " << m_last_url;
+    m_retry_count = 0;
+    m_load_in_flight = true;
+    m_in_flight_ticks = 0;
+    if (!m_load_retry_timer.IsRunning())
+        m_load_retry_timer.Start(RETRY_INTERVAL_MS);
+    m_browser->LoadURL(m_last_url);
 }
 
 bool PrinterWebView::isSnapmakerPage()
@@ -176,12 +204,51 @@ void PrinterWebView::OnError(wxWebViewEvent &evt)
         break;
       }
     BOOST_LOG_TRIVIAL(fatal) << __FUNCTION__<< boost::format(":PrinterWebView error loading page %1% %2% %3% %4%") %evt.GetURL() %evt.GetTarget() %e %evt.GetString();
+
+    // USER_CANCELLED (-999) means a load we issued ourselves cancelled a load
+    // that was still in flight — not a real failure. Keep the in-flight state
+    // of the new load and let it run.
+    if (evt.GetInt() == wxWEBVIEW_NAV_ERR_USER_CANCELLED)
+        return;
+    m_load_succeeded = false;
+    m_load_in_flight = false; // the retry timer will re-issue the load
+}
+
+void PrinterWebView::OnLoadRetryTimer(wxTimerEvent&)
+{
+    if (m_load_succeeded || m_browser == nullptr) {
+        m_load_retry_timer.Stop();
+        return;
+    }
+    if (m_last_url.empty())
+        return;
+    if (m_load_in_flight && m_in_flight_ticks < MAX_IN_FLIGHT_TICKS) {
+        // A load is in flight; give it up to ~15s before treating it as hung.
+        // (The startup-hang failure mode never completes nor errors quickly.)
+        ++m_in_flight_ticks;
+        return;
+    }
+    if (m_retry_count >= MAX_LOAD_RETRIES) {
+        m_load_retry_timer.Stop();
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": giving up after " << MAX_LOAD_RETRIES << " attempts for " << m_last_url;
+        return;
+    }
+    ++m_retry_count;
+    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": reloading device page (attempt %1%/%2%) %3%") % m_retry_count % MAX_LOAD_RETRIES % m_last_url;
+    m_load_in_flight  = true;
+    m_in_flight_ticks = 0;
+    m_browser->LoadURL(m_last_url);
 }
 
 void PrinterWebView::OnLoaded(wxWebViewEvent &evt)
 {
     if (evt.GetURL().IsEmpty())
         return;
+    m_retry_count = 0;
+    m_load_succeeded = true;
+    m_load_in_flight = false;
+    m_load_retry_timer.Stop();
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": PrinterWebView loaded ok: " << evt.GetURL();
     SendAPIKey();
 }
 
